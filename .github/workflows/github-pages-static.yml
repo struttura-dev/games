@@ -1,4 +1,5 @@
-# Simple workflow for deploying static content to GitHub Pages
+# Deploy di contenuti statici su GitHub Pages, con dashboard nel riepilogo del run:
+# endpoint pubblicati (root + eventuali sotto-siti) e quali sono effettivamente cambiati.
 name: Deploy static content to Pages
 
 on:
@@ -14,6 +15,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  deployments: read # per trovare il commit dell'ultimo deploy Pages riuscito
 
 # Allow only one concurrent deployment, skipping runs queued between the run in-progress and latest queued.
 # However, do NOT cancel in-progress runs as we want to allow these production deployments to complete.
@@ -21,25 +23,233 @@ concurrency:
   group: "pages"
   cancel-in-progress: false
 
+env:
+  # Cartelle da trattare come siti separati (separate da spazi o a capo), es. "docs blog apps/demo".
+  # Se vuoto, sono rilevate in automatico le cartelle che contengono un index.html
+  # fino alla profondità SITE_MAX_DEPTH. La root "/" è sempre inclusa.
+  PAGES_SITES: ""
+  SITE_MAX_DEPTH: "1"
+
 jobs:
-  # Single deploy job since we're just deploying
   deploy:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
+      changed_sites: ${{ steps.changes.outputs.changed_sites }}
+      has_changes: ${{ steps.changes.outputs.has_changes }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # serve la history per confrontare con il deploy precedente
+
       - name: Setup Pages
+        id: pages
         uses: actions/configure-pages@v5
         with:
           enablement: true
+
+      # Va eseguito PRIMA del deploy: dopo, "l'ultimo deploy riuscito" sarebbe quello corrente.
+      - name: Detect sites and changes
+        id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          REPORT_PATH: ${{ runner.temp }}/pages-report.json
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+
+          sha = os.environ["GITHUB_SHA"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          before = os.environ.get("EVENT_BEFORE", "")
+          max_depth = int(os.environ.get("SITE_MAX_DEPTH") or 1)
+          explicit = [s.strip("/") for s in os.environ.get("PAGES_SITES", "").split() if s.strip("/")]
+
+          def run(*cmd):
+              return subprocess.run(cmd, capture_output=True, text=True)
+
+          def git(*args):
+              return run("git", "-c", "core.quotepath=off", *args)
+
+          def gh(path):
+              r = run("gh", "api", path)
+              return json.loads(r.stdout) if r.returncode == 0 else None
+
+          def is_commit(ref):
+              return bool(ref) and ref.strip("0") != "" and git("cat-file", "-e", f"{ref}^{{commit}}").returncode == 0
+
+          # 1) Riferimento: commit dell'ultimo deploy riuscito sull'environment github-pages
+          #    (copre push con più commit, run manuali e run precedenti falliti).
+          base, base_source = None, None
+          for d in gh(f"repos/{repo}/deployments?environment=github-pages&per_page=30") or []:
+              statuses = gh(f"repos/{repo}/deployments/{d['id']}/statuses?per_page=1") or []
+              if statuses and statuses[0].get("state") == "success":
+                  if is_commit(d["sha"]):
+                      base, base_source = d["sha"], "ultimo deploy Pages riuscito"
+                  break
+          # 2) Fallback: commit precedente del push.
+          if base is None and is_commit(before):
+              base, base_source = before, "commit precedente del push"
+
+          def files_at(ref):
+              return [p for p in git("ls-tree", "-r", "-z", "--name-only", ref).stdout.split("\0") if p]
+
+          def sites_in(files):
+              found = {""}  # la root è sempre un endpoint
+              if explicit:
+                  found.update(s for s in explicit if any(f.startswith(s + "/") for f in files))
+                  return found
+              for p in files:
+                  if p.endswith("/index.html"):
+                      parts = p[: -len("/index.html")].split("/")
+                      if len(parts) <= max_depth and not any(x.startswith(".") for x in parts):
+                          found.add("/".join(parts))
+              return found
+
+          current = sites_in(files_at(sha))
+          previous = sites_in(files_at(base)) if base else set()
+          all_sites = current | previous
+
+          def site_of(path):
+              return max((s for s in all_sites if s == "" or path.startswith(s + "/")), key=len)
+
+          changes = {s: [] for s in all_sites}
+          if base:
+              tok = [t for t in git("diff", "--no-renames", "--name-status", "-z", base, sha).stdout.split("\0") if t]
+              for status, path in zip(tok[0::2], tok[1::2]):
+                  if path.startswith(".github/"):  # non finisce nell'artifact Pages
+                      continue
+                  changes[site_of(path)].append({"status": status[0], "path": path})
+
+          sites = []
+          for s in sorted(all_sites, key=lambda x: (x != "", x)):
+              files = changes[s]
+              if base is None:
+                  state = "published"
+              elif s not in previous:
+                  state = "new"
+              elif s not in current:
+                  state = "removed"
+              elif files:
+                  state = "modified"
+              else:
+                  state = "unchanged"
+              sites.append({"path": s, "state": state, "files": files})
+
+          changed = ["/" + s["path"] for s in sites if s["state"] != "unchanged"]
+          with open(os.environ["REPORT_PATH"], "w") as fh:
+              json.dump({"sha": sha, "base": base, "base_source": base_source, "sites": sites}, fh)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"changed_sites={json.dumps(changed)}\n")
+              fh.write(f"has_changes={'true' if changed else 'false'}\n")
+
+          print(f"Riferimento: {base or 'nessuno'} ({base_source or 'primo deploy'})")
+          for s in sites:
+              print(f"  /{s['path']:<30} {s['state']:<10} {len(s['files'])} file")
+          PY
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
           # Upload entire repository
-          path: '.'
+          path: "."
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+
+      # Dashboard nel riepilogo del run (scritta anche se il deploy fallisce).
+      - name: Deployment dashboard
+        if: always()
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          BASE_URL: ${{ steps.pages.outputs.base_url }}
+          DEPLOY_OUTCOME: ${{ steps.deployment.outcome }}
+          REPORT_PATH: ${{ runner.temp }}/pages-report.json
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          server, repo, sha = os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]
+          root = (os.environ.get("PAGE_URL") or os.environ.get("BASE_URL") or "").rstrip("/")
+          outcome = os.environ.get("DEPLOY_OUTCOME") or "skipped"
+          try:
+              with open(os.environ["REPORT_PATH"]) as fh:
+                  report = json.load(fh)
+          except (OSError, ValueError):
+              report = None
+
+          OUTCOME = {"success": "✅ riuscito", "failure": "❌ fallito", "cancelled": "⛔ annullato", "skipped": "⏭️ non eseguito"}
+          STATE = {
+              "new": "🆕 nuovo",
+              "modified": "✏️ modificato",
+              "removed": "🗑️ rimosso",
+              "unchanged": "➖ invariato",
+              "published": "🚀 pubblicato (nessun deploy precedente)",
+          }
+
+          def esc(t):
+              return t.replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;")
+
+          def url(s):
+              return f"{root}/{s}/" if s else f"{root}/"
+
+          def commit(x):
+              return f"[`{x[:7]}`]({server}/{repo}/commit/{x})"
+
+          def annotate(title, msg):
+              e = lambda t: t.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::notice title={e(title).replace(':', '%3A').replace(',', '%2C')}::{e(msg)}")
+
+          out = ["## 🚀 GitHub Pages — riepilogo deploy", "", "| | |", "|---|---|"]
+          out.append(f"| **Endpoint** | {f'[{root}/]({root}/)' if root else '_non disponibile_'} |")
+          out.append(f"| **Esito deploy** | {OUTCOME.get(outcome, outcome)} |")
+          out.append(f"| **Commit** | {commit(sha)} |")
+
+          if report is None:
+              out += ["", "> ⚠️ Analisi delle modifiche non disponibile (step precedente fallito)."]
+          else:
+              sites = report["sites"]
+              changed = [s for s in sites if s["state"] != "unchanged"]
+              if report["base"]:
+                  cmp = f"{server}/{repo}/compare/{report['base']}...{sha}"
+                  out.append(f"| **Confrontato con** | {commit(report['base'])} — {report['base_source']} · [diff]({cmp}) |")
+              else:
+                  out.append("| **Confrontato con** | nessun riferimento: tutti i siti sono considerati aggiornati |")
+              out.append(f"| **Siti cambiati** | **{len(changed)}** su {len(sites)} |")
+
+              if outcome != "success":
+                  out += ["", "> ⚠️ Il deploy non è andato a buon fine: le modifiche elencate **non sono online**."]
+
+              out += ["", "### Siti pubblicati", "", "| Sito | Endpoint | Stato | File cambiati |", "|---|---|---|---|"]
+              for s in sites:
+                  name = f"`/{esc(s['path'])}`" + (" (root)" if not s["path"] else "")
+                  link = f"[{url(s['path'])}]({url(s['path'])})" if root else "—"
+                  if s["state"] == "removed":
+                      link = f"~~{link}~~"
+                  f = s["files"]
+                  count = lambda k: sum(1 for x in f if x["status"] == k)
+                  detail = f"{len(f)} (+{count('A')} ~{count('M') + count('T')} −{count('D')})" if f else "—"
+                  out.append(f"| {name} | {link} | {STATE[s['state']]} | {detail} |")
+
+              with_files = [s for s in sites if s["files"]]
+              if with_files:
+                  out += ["", "### Dettaglio modifiche", ""]
+                  for s in with_files:
+                      out += [f"<details><summary><code>/{esc(s['path'])}</code> — {len(s['files'])} file</summary>", ""]
+                      out += [f"- `{x['status']}` {esc(x['path'])}" for x in s["files"][:100]]
+                      if len(s["files"]) > 100:
+                          out.append(f"- … e altri {len(s['files']) - 100} file")
+                      out += ["", "</details>", ""]
+
+              if outcome == "success":
+                  for s in changed:
+                      annotate(f"Pages /{s['path']}: {STATE[s['state']]}", url(s["path"]))
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fh:
+              fh.write("\n".join(out) + "\n")
+          PY
