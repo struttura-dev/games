@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Pocket Arcade: a growing collection of zero-install web games written in pure HTML.">
+<!-- Optional: repository used by the GitHub API fallback (e.g. "owner/games").
+     Only needed with a custom domain when pages-manifest.json is missing. -->
+<meta name="pages-repo" content="">
+<title>Pocket Arcade</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🕹️</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=Chakra+Petch:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --cabinet: #1e1747;      /* page background: cabinet paint */
+    --cabinet-hi: #2a2163;   /* raised panels */
+    --marquee: #ffd23f;      /* lit marquee yellow */
+    --coin: #ee4266;         /* coin-slot red */
+    --screen: #3bceac;       /* CRT phosphor teal */
+    --shell: #d9d4e7;        /* cartridge plastic */
+    --shell-dark: #a9a2c2;
+    --ink: #f4f1ff;
+    --ink-dim: #b3abd8;
+    --pixel: "Silkscreen", ui-monospace, monospace;
+    --body: "Chakra Petch", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--cabinet); }
+  body {
+    margin: 0; color: var(--ink); font: 400 17px/1.55 var(--body);
+    background:
+      radial-gradient(ellipse 80% 50% at 50% -10%, rgba(255, 210, 63, .16), transparent 70%),
+      var(--cabinet);
+    min-height: 100vh;
+  }
+  a { color: inherit; }
+  :focus-visible { outline: 3px solid var(--marquee); outline-offset: 3px; }
+
+  /* ---------- Marquee ---------- */
+  .marquee { max-width: 1120px; margin: 0 auto; padding: 56px 24px 32px; }
+  .credit {
+    display: flex; justify-content: flex-end; gap: 24px; font: 400 14px var(--pixel);
+    color: var(--ink-dim); margin-bottom: 28px;
+  }
+  .credit b { color: var(--marquee); font-weight: 400; }
+  h1 {
+    margin: 0; font: 700 clamp(48px, 10vw, 112px)/.95 var(--pixel); letter-spacing: -.02em;
+    color: var(--marquee);
+    text-shadow: 4px 4px 0 var(--coin), 8px 8px 0 rgba(0, 0, 0, .35);
+  }
+  .tagline { max-width: 34em; margin: 24px 0 0; font-size: 20px; color: var(--ink); }
+  .press-start {
+    margin: 14px 0 0; font: 400 15px var(--pixel); color: var(--screen);
+    animation: blink 1.1s steps(1) infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* ---------- Controls ---------- */
+  .controls {
+    max-width: 1120px; margin: 0 auto; padding: 0 24px 28px;
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+  }
+  .search {
+    flex: 1 1 260px; display: flex; align-items: center; gap: 10px;
+    background: var(--cabinet-hi); border: 2px solid #3b3180; border-radius: 6px; padding: 0 14px;
+  }
+  .search:focus-within { border-color: var(--marquee); }
+  .search svg { flex: none; color: var(--ink-dim); }
+  .search input {
+    flex: 1; min-width: 0; padding: 12px 0; border: 0; background: none; color: var(--ink);
+    font: inherit; outline: none;
+  }
+  .search input::placeholder { color: var(--ink-dim); }
+  button.chip {
+    font: 500 15px var(--body); color: var(--ink); background: var(--cabinet-hi);
+    border: 2px solid #3b3180; border-radius: 999px; padding: 10px 18px; cursor: pointer;
+  }
+  button.chip[aria-pressed="true"] { background: var(--screen); border-color: var(--screen); color: var(--cabinet); }
+  button.coin {
+    font: 700 14px var(--pixel); color: #fff; background: var(--coin); border: 0; border-radius: 6px;
+    padding: 13px 18px; cursor: pointer; box-shadow: 0 4px 0 #a4213f;
+  }
+  button.coin:active { transform: translateY(3px); box-shadow: 0 1px 0 #a4213f; }
+  .count { font-size: 15px; color: var(--ink-dim); margin-left: auto; }
+
+  /* ---------- Cartridge shelf ---------- */
+  .shelf {
+    max-width: 1120px; margin: 0 auto; padding: 8px 24px 72px;
+    display: grid; gap: 28px 24px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  }
+  .cart {
+    position: relative; display: flex; flex-direction: column; text-decoration: none;
+    background: var(--shell); color: var(--cabinet); padding: 14px 14px 0;
+    clip-path: polygon(0 10px, 10px 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+    border-radius: 0 0 4px 4px;
+    box-shadow: inset 0 -4px 0 var(--shell-dark);
+    transition: transform .15s ease;
+  }
+  .cart-wrap { position: relative; }
+  .cart-wrap:hover .cart, .cart:focus-visible { transform: translateY(-6px); }
+  .cart:focus-visible { outline-offset: 5px; }
+  .label {
+    background: var(--label); min-height: 132px; padding: 14px; border-radius: 3px;
+    display: flex; flex-direction: column; justify-content: space-between;
+    box-shadow: inset 0 0 0 3px rgba(0, 0, 0, .12);
+  }
+  .label .title {
+    font: 700 19px/1.15 var(--pixel); color: var(--label-ink); overflow-wrap: break-word; hyphens: auto;
+  }
+  .label .folder { font-size: 13px; color: var(--label-ink); opacity: .75; overflow-wrap: anywhere; }
+  .grip {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 10px 2px 14px; font-size: 13px; color: #4a4270; white-space: nowrap;
+  }
+  .grip .play { font: 700 13px var(--pixel); color: var(--cabinet); }
+  .ridges { display: flex; gap: 3px; }
+  .ridges i { width: 3px; height: 14px; background: var(--shell-dark); }
+  .sticker {
+    position: absolute; top: -12px; right: -10px; z-index: 1; width: 58px; height: 58px;
+    display: grid; place-items: center; border-radius: 50%; transform: rotate(12deg);
+    background: var(--coin); color: #fff; font: 700 13px var(--pixel);
+    box-shadow: 0 3px 0 #a4213f; pointer-events: none;
+  }
+  .message { grid-column: 1 / -1; padding: 40px 0; font-size: 18px; color: var(--ink-dim); max-width: 36em; }
+  .message.error { color: #ff9aae; }
+
+  footer {
+    width: calc(100% - 48px); max-width: 1072px; margin: 0 auto; padding: 24px 0 48px; border-top: 2px solid #2f2770;
+    display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between;
+    font-size: 15px; color: var(--ink-dim);
+  }
+
+  @media (max-width: 560px) {
+    .marquee { padding-top: 32px; }
+    .shelf { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 22px 16px; }
+    .label { min-height: 112px; padding: 12px; }
+    .label .title { font-size: 16px; }
+    .ridges { display: none; }
+    .count { margin-left: 0; width: 100%; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .press-start { animation: none; }
+    .cart { transition: none; }
+  }
+</style>
+</head>
+<body>
+<header class="marquee">
+  <div class="credit" aria-live="polite">
+    <span>Credit <b id="credit">00</b></span>
+  </div>
+  <h1>Pocket<br>Arcade</h1>
+  <p class="tagline">A growing collection of zero-install web games written in pure HTML.</p>
+  <p class="press-start">Insert coin (or just click) to start</p>
+</header>
+
+<div class="controls">
+  <label class="search">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+    <input type="search" id="q" placeholder="Find a game" aria-label="Find a game">
+  </label>
+  <button class="chip" id="onlyNew" aria-pressed="false" hidden>New this update</button>
+  <button class="coin" id="random" disabled>Random game</button>
+  <span class="count" id="count"></span>
+</div>
+
+<main class="shelf" id="shelf" aria-label="Games">
+  <p class="message">Loading games…</p>
+</main>
+
+<footer>
+  <span id="source">Every game runs in your browser. Nothing to install.</span>
+  <span id="updated"></span>
+</footer>
+
+<script>
+(() => {
+  const EXCLUDE_NAMES = ["index.html"];           // file names never listed (in any folder)
+  const LABELS = [                                // cartridge label colours: [background, text]
+    ["#ffd23f", "#1e1747"], ["#ee4266", "#ffffff"], ["#3bceac", "#1e1747"],
+    ["#7b8cff", "#ffffff"], ["#f78c2a", "#1e1747"], ["#b388eb", "#1e1747"],
+  ];
+  const base = new URL(".", location.href);       // this page lives at the site root
+  const $ = (id) => document.getElementById(id);
+  const fmt = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
+  let games = [], onlyNew = false, repoName = "";
+
+  // Credits are a per-browser bit of fun; storage may be unavailable.
+  const store = {
+    get() { try { return +localStorage.getItem("pocket-arcade-credit") || 0; } catch { return 0; } },
+    set(v) { try { localStorage.setItem("pocket-arcade-credit", v); } catch {} },
+  };
+  const showCredit = () => { $("credit").textContent = String(store.get()).padStart(2, "0"); };
+  const insertCoin = () => { store.set(store.get() + 1); showCredit(); };
+  showCredit();
+
+  const el = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+  const keep = (path) => {
+    const name = path.split("/").pop().toLowerCase();
+    return /\.html?$/.test(name) && !EXCLUDE_NAMES.includes(name) &&
+      !path.split("/").some((p) => p.startsWith(".")) && !path.includes("node_modules/");
+  };
+  // "space-invaders.html" -> "Space Invaders"
+  const prettify = (path) => path.split("/").pop().replace(/\.html?$/i, "")
+    .replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  const hash = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const href = (path) => new URL(path.split("/").map(encodeURIComponent).join("/"), base).href;
+
+  // 1) Manifest built by the deploy workflow (titles, dates, changes in the latest deploy)
+  async function fromManifest() {
+    const r = await fetch(new URL("pages-manifest.json", base), { cache: "no-store" });
+    if (!r.ok) throw new Error("manifest " + r.status);
+    const m = await r.json();
+    repoName = m.repository;
+    $("updated").textContent = `Shelf restocked ${fmt.format(new Date(m.generated))}`;
+    return m.pages;
+  }
+  // 2) Fallback: file tree from the public GitHub API (public repos only, no titles)
+  function guessRepo() {
+    const forced = document.querySelector('meta[name="pages-repo"]').content.trim();
+    if (forced) return forced;
+    const m = location.hostname.match(/^([^.]+)\.github\.io$/i);
+    if (!m) return null;
+    const segs = location.pathname.slice(0, location.pathname.lastIndexOf("/")).split("/").filter(Boolean);
+    return segs.length ? `${m[1]}/${segs[0]}` : `${m[1]}/${m[1]}.github.io`;
+  }
+  async function fromApi() {
+    const repo = guessRepo();
+    if (!repo) throw new Error("the repository name is unknown. Set the pages-repo meta tag in index.html.");
+    const r = await fetch(`https://api.github.com/repos/${repo}/git/trees/HEAD?recursive=1`);
+    if (!r.ok) throw new Error(`GitHub API returned ${r.status}.`);
+    repoName = repo;
+    return (await r.json()).tree.filter((n) => n.type === "blob")
+      .map((n) => ({ path: n.path, title: "", updated: null, changed: false }));
+  }
+
+  function cartridge(g) {
+    const [bg, fg] = LABELS[hash(g.path) % LABELS.length];
+    const wrap = el("div", "cart-wrap");
+    const a = el("a", "cart");
+    a.href = href(g.path);
+    a.style.setProperty("--label", bg);
+    a.style.setProperty("--label-ink", fg);
+    a.addEventListener("click", insertCoin);
+
+    const label = el("span", "label");
+    label.append(el("span", "title", g.name));
+    const dir = g.path.includes("/") ? g.path.slice(0, g.path.lastIndexOf("/")) : "";
+    if (dir) label.append(el("span", "folder", dir + "/"));
+
+    const grip = el("span", "grip");
+    const ridges = el("span", "ridges");
+    ridges.setAttribute("aria-hidden", "true");
+    for (let i = 0; i < 5; i++) ridges.append(el("i"));
+    grip.append(ridges, el("span", null, g.updated ? fmt.format(new Date(g.updated)) : ""), el("span", "play", "Play"));
+
+    a.append(label, grip);
+    a.setAttribute("aria-label", `Play ${g.name}` + (g.changed ? " (new or updated)" : ""));
+    wrap.append(a);
+    if (g.changed) wrap.append(el("span", "sticker", "New!"));
+    return wrap;
+  }
+
+  function visible() {
+    const q = $("q").value.trim().toLowerCase();
+    return games.filter((g) => (!onlyNew || g.changed) && (!q || (g.name + " " + g.path).toLowerCase().includes(q)));
+  }
+
+  function render() {
+    const shown = visible(), shelf = $("shelf"), q = $("q").value.trim();
+    shelf.textContent = "";
+    $("count").textContent = shown.length === games.length
+      ? `${games.length} game${games.length === 1 ? "" : "s"}`
+      : `${shown.length} of ${games.length} games`;
+    $("random").disabled = !shown.length;
+    if (!shown.length) {
+      shelf.append(el("p", "message", games.length
+        ? (q ? `No game matches “${q}”. Try another name.` : "No new games in this update.")
+        : "The shelf is empty. Add an .html game to the repository and it will show up here after the next deploy."));
+      return;
+    }
+    shown.forEach((g) => shelf.append(cartridge(g)));
+  }
+
+  (async () => {
+    try {
+      const pages = await fromManifest().catch(fromApi);
+      games = pages.filter((p) => keep(p.path))
+        .map((p) => ({ ...p, name: p.title || prettify(p.path) }))
+        .sort((a, b) => (b.changed - a.changed) || a.name.localeCompare(b.name));
+      if (games.some((g) => g.changed)) $("onlyNew").hidden = false;
+      if (repoName) {
+        const src = $("source");
+        src.textContent = "Every game runs in your browser. Source on ";
+        const a = el("a", null, "GitHub");
+        a.href = `https://github.com/${repoName}`;
+        src.append(a, ".");
+      }
+      render();
+    } catch (e) {
+      $("shelf").textContent = "";
+      $("shelf").append(el("p", "message error", "Couldn't load the game list: " + e.message));
+    }
+  })();
+
+  $("q").addEventListener("input", render);
+  $("onlyNew").addEventListener("click", (e) => {
+    onlyNew = !onlyNew;
+    e.currentTarget.setAttribute("aria-pressed", String(onlyNew));
+    render();
+  });
+  $("random").addEventListener("click", () => {
+    const pool = visible();
+    if (!pool.length) return;
+    insertCoin();
+    location.href = href(pool[Math.floor(Math.random() * pool.length)].path);
+  });
+})();
+</script>
+</body>
+</html>
