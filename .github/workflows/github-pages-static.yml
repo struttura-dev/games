@@ -152,6 +152,58 @@ jobs:
               print(f"  /{s['path']:<30} {s['state']:<10} {len(s['files'])} file")
           PY
 
+      # Indice di tutte le pagine .html (tranne index.html) letto dalla pagina index.html.
+      # Il file viene generato nel workspace e quindi incluso nell'artifact pubblicato.
+      - name: Build pages manifest
+        env:
+          REPORT_PATH: ${{ runner.temp }}/pages-report.json
+        run: |
+          python3 - <<'PY'
+          import html, json, os, re, subprocess
+          from datetime import datetime, timezone
+
+          # Data dell'ultimo commit per ogni file, in un solo passaggio su git log
+          last, cur = {}, None
+          log = subprocess.run(["git", "-c", "core.quotepath=off", "log", "--format=@@%cI", "--name-only"],
+                               capture_output=True, text=True).stdout
+          for line in log.splitlines():
+              if line.startswith("@@"):
+                  cur = line[2:]
+              elif line and line not in last:
+                  last[line] = cur
+
+          # Pagine cambiate in questo deploy (dal report dello step "Detect sites and changes")
+          changed = set()
+          try:
+              with open(os.environ["REPORT_PATH"]) as fh:
+                  report = json.load(fh)
+              changed = {f["path"] for s in report["sites"] for f in s["files"] if f["status"] != "D"}
+          except (OSError, ValueError, KeyError):
+              pass
+
+          pages = []
+          for dirpath, dirnames, filenames in os.walk("."):
+              dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d != "node_modules")
+              for fn in sorted(filenames):
+                  if not fn.lower().endswith((".html", ".htm")) or fn.lower() == "index.html":
+                      continue
+                  path = os.path.relpath(os.path.join(dirpath, fn), ".").replace(os.sep, "/")
+                  with open(path, encoding="utf-8", errors="replace") as fh:
+                      head = fh.read(65536)
+                  m = re.search(r"<title[^>]*>(.*?)</title>", head, re.I | re.S)
+                  title = html.unescape(re.sub(r"\s+", " ", m.group(1))).strip() if m else ""
+                  pages.append({"path": path, "title": title, "updated": last.get(path), "changed": path in changed})
+
+          with open("pages-manifest.json", "w", encoding="utf-8") as fh:
+              json.dump({
+                  "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                  "repository": os.environ["GITHUB_REPOSITORY"],
+                  "commit": os.environ["GITHUB_SHA"],
+                  "pages": pages,
+              }, fh, ensure_ascii=False, indent=1)
+          print(f"{len(pages)} pagine in pages-manifest.json")
+          PY
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
@@ -209,6 +261,8 @@ jobs:
           out.append(f"| **Endpoint** | {f'[{root}/]({root}/)' if root else '_non disponibile_'} |")
           out.append(f"| **Esito deploy** | {OUTCOME.get(outcome, outcome)} |")
           out.append(f"| **Commit** | {commit(sha)} |")
+          if root and os.path.exists("index.html"):
+              out.append(f"| **Elenco pagine** | [{root}/]({root}/) |")
 
           if report is None:
               out += ["", "> ⚠️ Analisi delle modifiche non disponibile (step precedente fallito)."]
